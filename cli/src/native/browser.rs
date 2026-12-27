@@ -175,12 +175,17 @@ fn validate_obscura_options(options: &LaunchOptions) -> Result<(), String> {
     Ok(())
 }
 
-/// Returns true for Chrome internal targets that should not be selected
-/// during auto-connect (e.g. chrome://, chrome-extension://, devtools://).
+/// Returns true for Chromium-family internal targets that should not be selected
+/// during auto-connect (including Vivaldi/Edge/Brave/Opera internal pages and UI extensions).
 fn is_internal_chrome_target(url: &str) -> bool {
     url.starts_with("chrome://")
         || url.starts_with("chrome-extension://")
+        || url.starts_with("chrome-untrusted://")
         || url.starts_with("devtools://")
+        || url.starts_with("vivaldi://")
+        || url.starts_with("edge://")
+        || url.starts_with("brave://")
+        || url.starts_with("opera://")
 }
 
 pub(crate) fn should_track_target(target: &TargetInfo) -> bool {
@@ -1266,7 +1271,7 @@ impl BrowserManager {
             self.enable_domains(&attach_result.session_id).await?;
         } else {
             for target in &page_targets {
-                let attach_result: AttachToTargetResult = self
+                let attach_result: AttachToTargetResult = match self
                     .client
                     .send_command_typed(
                         "Target.attachToTarget",
@@ -1276,7 +1281,19 @@ impl BrowserManager {
                         },
                         None,
                     )
-                    .await?;
+                    .await
+                {
+                    Ok(res) => res,
+                    Err(err) => {
+                        // Vivaldi and other Chromium forks expose shell/panel/zombie
+                        // webview targets that reject attach; skip them so live tabs connect.
+                        eprintln!(
+                            "Warning: skipping unattachable CDP target {} ({}): {}",
+                            target.target_id, target.url, err
+                        );
+                        continue;
+                    }
+                };
 
                 let tab_id = self.next_tab_id;
                 self.next_tab_id += 1;
@@ -1289,6 +1306,48 @@ impl BrowserManager {
                     title: target.title.clone(),
                     target_type: target.target_type.clone(),
                 });
+            }
+
+            if self.pages.is_empty() {
+                let result: CreateTargetResult = self
+                    .client
+                    .send_command_typed(
+                        "Target.createTarget",
+                        &CreateTargetParams {
+                            url: "about:blank".to_string(),
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                    .await?;
+
+                let attach_result: AttachToTargetResult = self
+                    .client
+                    .send_command_typed(
+                        "Target.attachToTarget",
+                        &AttachToTargetParams {
+                            target_id: result.target_id.clone(),
+                            flatten: true,
+                        },
+                        None,
+                    )
+                    .await?;
+
+                let tab_id = self.next_tab_id;
+                self.next_tab_id += 1;
+                self.pages.push(PageInfo {
+                    tab_id,
+                    label: None,
+                    target_id: result.target_id,
+                    session_id: attach_result.session_id.clone(),
+                    url: "about:blank".to_string(),
+                    title: String::new(),
+                    target_type: "page".to_string(),
+                });
+                self.active_page_index = 0;
+                self.bind_active_target();
+                self.enable_domains(&attach_result.session_id).await?;
+                return Ok(());
             }
 
             // Enable domains on a live tab, not blindly on the first target.
@@ -4150,6 +4209,38 @@ mod tests {
         };
 
         assert!(!should_track_target(&target));
+    }
+
+    #[test]
+    fn test_should_not_track_vivaldi_internal_or_ui_shell_targets() {
+        let startpage = TargetInfo {
+            target_id: "viv-start".to_string(),
+            target_type: "page".to_string(),
+            title: "Start Page".to_string(),
+            url: "vivaldi://startpage/".to_string(),
+            attached: None,
+            browser_context_id: None,
+        };
+        let ui_shell = TargetInfo {
+            target_id: "viv-shell".to_string(),
+            target_type: "page".to_string(),
+            title: "Vivaldi".to_string(),
+            url: "chrome-extension://mpognobbkildjkofajifpdfhcoklimli/browser.html".to_string(),
+            attached: None,
+            browser_context_id: None,
+        };
+        let web_tab = TargetInfo {
+            target_id: "viv-web".to_string(),
+            target_type: "webview".to_string(),
+            title: "Example".to_string(),
+            url: "https://example.com".to_string(),
+            attached: None,
+            browser_context_id: None,
+        };
+
+        assert!(!should_track_target(&startpage));
+        assert!(!should_track_target(&ui_shell));
+        assert!(should_track_target(&web_tab));
     }
 
     #[test]

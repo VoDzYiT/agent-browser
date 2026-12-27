@@ -1277,13 +1277,19 @@ fn apparmor_sandbox_hint_for(
 
 /// Browser binaries looked up on PATH on Linux, in order of preference.
 #[cfg(target_os = "linux")]
-const LINUX_BROWSER_CANDIDATES: [&str; 6] = [
+const LINUX_BROWSER_CANDIDATES: [&str; 12] = [
     "google-chrome",
     "google-chrome-stable",
     "chromium-browser",
     "chromium",
     "brave-browser",
     "brave-browser-stable",
+    "vivaldi",
+    "vivaldi-stable",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "opera",
+    "opera-stable",
 ];
 
 /// Returns the first of `names` found on PATH.
@@ -1337,6 +1343,17 @@ pub fn find_chrome() -> Option<PathBuf> {
         if let Some(path) = find_linux_browser(LINUX_BROWSER_CANDIDATES) {
             return Some(path);
         }
+        for fixed in [
+            "/opt/vivaldi/vivaldi",
+            "/opt/google/chrome/chrome",
+            "/opt/brave.com/brave/brave-browser",
+            "/opt/microsoft/msedge/msedge",
+        ] {
+            let p = PathBuf::from(fixed);
+            if p.exists() {
+                return Some(p);
+            }
+        }
     }
 
     #[cfg(target_os = "windows")]
@@ -1344,16 +1361,24 @@ pub fn find_chrome() -> Option<PathBuf> {
         let candidates = [
             r"C:\Program Files\Google\Chrome\Application\chrome.exe",
             r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files\Vivaldi\Application\vivaldi.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
         ];
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            let chrome = PathBuf::from(&local).join(r"Google\Chrome\Application\chrome.exe");
-            if chrome.exists() {
-                return Some(chrome);
-            }
-            let brave =
-                PathBuf::from(&local).join(r"BraveSoftware\Brave-Browser\Application\brave.exe");
-            if brave.exists() {
-                return Some(brave);
+            let local_buf = PathBuf::from(&local);
+            for rel in [
+                r"Google\Chrome\Application\chrome.exe",
+                r"BraveSoftware\Brave-Browser\Application\brave.exe",
+                r"Vivaldi\Application\vivaldi.exe",
+                r"Microsoft\Edge\Application\msedge.exe",
+                r"Programs\Opera\opera.exe",
+            ] {
+                let p = local_buf.join(rel);
+                if p.exists() {
+                    return Some(p);
+                }
             }
         }
         for c in &candidates {
@@ -1385,6 +1410,9 @@ fn find_macos_chrome(
         "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
         "Chromium.app/Contents/MacOS/Chromium",
         "Brave Browser.app/Contents/MacOS/Brave Browser",
+        "Vivaldi.app/Contents/MacOS/Vivaldi",
+        "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "Opera.app/Contents/MacOS/Opera",
     ];
     for applications in std::iter::once(system_applications).chain(home_applications) {
         for candidate in &candidates {
@@ -1527,8 +1555,8 @@ async fn verify_ws_endpoint(ws_url: &str, timeout: Duration) -> WsVerify {
     }
 }
 
-/// Returns the default Chrome user-data directory paths for the current platform.
-/// Includes Chrome, Chrome Canary, Chromium, and Brave.
+/// Returns the default Chromium-family user-data directory paths for the current platform.
+/// Includes Chrome, Chrome Canary, Chromium, Brave, Vivaldi, Edge, and Opera.
 pub fn get_chrome_user_data_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
 
@@ -1541,6 +1569,9 @@ pub fn get_chrome_user_data_dirs() -> Vec<PathBuf> {
                 "Google/Chrome Canary",
                 "Chromium",
                 "BraveSoftware/Brave-Browser",
+                "Vivaldi",
+                "Microsoft Edge",
+                "com.operasoftware.Opera",
             ] {
                 dirs.push(base.join(name));
             }
@@ -1556,6 +1587,10 @@ pub fn get_chrome_user_data_dirs() -> Vec<PathBuf> {
                 "google-chrome-unstable",
                 "chromium",
                 "BraveSoftware/Brave-Browser",
+                "vivaldi",
+                "vivaldi-snapshot",
+                "microsoft-edge",
+                "opera",
             ] {
                 dirs.push(config.join(name));
             }
@@ -1571,6 +1606,9 @@ pub fn get_chrome_user_data_dirs() -> Vec<PathBuf> {
                 r"Google\Chrome SxS\User Data",
                 r"Chromium\User Data",
                 r"BraveSoftware\Brave-Browser\User Data",
+                r"Vivaldi\User Data",
+                r"Microsoft\Edge\User Data",
+                r"Opera Software\Opera Stable",
             ] {
                 dirs.push(base.join(name));
             }
